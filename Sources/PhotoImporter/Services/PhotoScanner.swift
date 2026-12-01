@@ -10,8 +10,21 @@ enum PhotoScanner {
     /// callers typically wrap in `Task.detached(priority: .userInitiated)`.
     /// Uses `FileType.allKnownExtensions` so videos are picked up alongside
     /// stills — the template-rule Video filter needs them in the scan list.
-    static func scan(at root: URL) -> [PhotoFile] {
-        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey]
+    ///
+    /// - `excluding`: folder paths not to descend into. A source *folder*
+    ///   passes the destination and backup folders, so photos imported into
+    ///   a folder inside the source aren't offered for import again.
+    /// - `progress`: called with the number of photos/videos found so far,
+    ///   every hundred or so — a folder of many card copies can take a while.
+    /// - Stops early (returning what it has) when the calling task is
+    ///   cancelled, e.g. because another source was clicked.
+    static func scan(
+        at root: URL,
+        excluding excluded: Set<String> = [],
+        progress: ((Int) -> Void)? = nil
+    ) -> [PhotoFile] {
+        let excludedPaths = Set(excluded.map { URL(fileURLWithPath: $0).standardizedFileURL.path })
+        let keys: [URLResourceKey] = [.fileSizeKey, .isRegularFileKey, .isDirectoryKey]
         let enumerator = FileManager.default.enumerator(
             at: root,
             includingPropertiesForKeys: keys,
@@ -21,7 +34,15 @@ enum PhotoScanner {
 
         var results: [PhotoFile] = []
         var sidecars: [(url: URL, size: Int64)] = []
+        var visited = 0
         for case let url as URL in enumerator {
+            visited += 1
+            if visited % 64 == 0 && Task.isCancelled { break }
+            if !excludedPaths.isEmpty, excludedPaths.contains(url.standardizedFileURL.path),
+               (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                enumerator.skipDescendants()
+                continue
+            }
             let ext = url.pathExtension.lowercased()
             let isSidecar = FileType.sidecarExtensions.contains(ext)
             guard isSidecar || FileType.allKnownExtensions.contains(ext) else { continue }
@@ -34,6 +55,7 @@ enum PhotoScanner {
             }
             let meta = extractMeta(from: url)
             results.append(PhotoFile(path: url, sizeBytes: size, meta: meta))
+            if let progress, results.count % 100 == 0 { progress(results.count) }
         }
         attachSidecars(sidecars, to: &results)
         return results

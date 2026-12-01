@@ -49,9 +49,11 @@ struct ContentView: View {
         // selection (scanning can take several seconds on a big card).
         // Cards only: a device lists in a fraction of a second, and one
         // stuck behind a "Trust This Computer?" prompt on the phone must not
-        // leave the window blocked — the Photos pane says it's reading.
+        // leave the window blocked — the Photos pane says it's reading. A
+        // folder may hold many card copies, so its scan shows a running count
+        // there instead and can be abandoned by clicking another source.
         .overlay {
-            if vm.scanning && vm.selectedDeviceID == nil {
+            if vm.scanning && vm.selectedVolume != nil {
                 ZStack {
                     Color.black.opacity(0.15)
                     ProgressView()
@@ -130,7 +132,7 @@ private struct CardSection: View {
     var body: some View {
         SectionHeader {
             HStack {
-                Text("Card or device").sectionStyle()
+                Text("Card, device or folder").sectionStyle()
                 Text("\(vm.volumes.count + vm.devices.count) detected")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
@@ -151,6 +153,57 @@ private struct CardSection: View {
                 DeviceRow(device: device)
             }
         }
+        FolderRow()
+    }
+}
+
+/// A folder on this Mac or a drive as the source — e.g. 1:1 copies of cards
+/// made while travelling. Always shown; styled like `CardRow`. Clicking the
+/// row (re)scans the remembered folder; the button picks another.
+private struct FolderRow: View {
+    @EnvironmentObject private var vm: AppViewModel
+
+    var body: some View {
+        let isSelected = vm.folderSelected
+
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "folder")
+                .font(.system(size: 17))
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.sourceFolder?.name ?? "Folder")
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                if let folder = vm.sourceFolder {
+                    Text(folder.url.path)
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else {
+                    Text("Import from a folder on this Mac or a drive, such as a copy of a memory card. Subfolders are included.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer()
+            Button("Choose Folder…") { vm.chooseSourceFolder() }
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSelected ? Color.accentColor.opacity(0.15) : Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(isSelected ? Color.accentColor : Color(nsColor: .separatorColor), lineWidth: isSelected ? 2 : 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { vm.selectFolder() }
     }
 }
 
@@ -652,14 +705,17 @@ private struct OptionsSection: View {
             .help("SHA-256 is cryptographically strong. xxHash64 is roughly 2.7x faster to compute and is a good choice when import speed matters more than absolute certainty. Content-identical collision checks always use SHA-256 regardless of this setting.")
             Spacer(minLength: 0)
         }
+        let notACard = vm.selectedDeviceID != nil || vm.folderSelected
         Toggle("Permanently delete from card after import (confirms before deleting)", isOn: $vm.deleteAfter)
             .controlSize(.small)
-            .disabled(vm.selectedDeviceID != nil)
+            .disabled(notACard)
         Toggle("Eject card after import", isOn: $vm.autoEject)
             .controlSize(.small)
-            .disabled(vm.selectedDeviceID != nil)
-        if vm.selectedDeviceID != nil {
-            Text("Deleting and ejecting apply to cards only. Nothing is removed from an iPhone, iPad or camera.")
+            .disabled(notACard)
+        if notACard {
+            Text(vm.folderSelected
+                ? "Deleting and ejecting apply to cards only. Nothing is removed from the source folder."
+                : "Deleting and ejecting apply to cards only. Nothing is removed from an iPhone, iPad or camera.")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 18)

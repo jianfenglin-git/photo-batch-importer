@@ -42,8 +42,20 @@ struct PhotoTableSection: View {
                 return "Reading “\(device.name)”…"
             }
         }
+        if vm.folderSelected, let folder = vm.sourceFolder {
+            if let err = vm.scanError {
+                return err
+            }
+            if vm.scanning {
+                let found = vm.scanProgressCount ?? 0
+                return found == 0
+                    ? "Scanning “\(folder.name)”…"
+                    : "Scanning “\(folder.name)”… \(found.formatted()) photos and videos found so far"
+            }
+            return "No photos or videos found in “\(folder.name)” or its subfolders."
+        }
         if vm.selectedVolume == nil {
-            return "Select a card or device to list its photos."
+            return "Select a card, device or folder to list its photos."
         }
         if vm.needsCardAccess {
             return "Waiting for permission to read this card…"

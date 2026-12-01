@@ -9,6 +9,18 @@ struct Volume: Identifiable, Hashable, Codable {
     var availableBytes: Int64
 }
 
+/// A folder used as the import source — typically a 1:1 copy of a memory
+/// card on a portable drive. Scanned and imported exactly like a card.
+struct SourceFolder: Equatable {
+    /// Bookmark for reopening it after a relaunch (sandbox). Nil when macOS
+    /// wouldn't create one (the macOS 26 volume-root case): the folder then
+    /// works for this session only, on the Open panel's grant.
+    var ref: FolderRef?
+    var url: URL
+
+    var name: String { url.lastPathComponent }
+}
+
 /// Metadata extracted from a photo file. `fromExif` is true iff ImageIO
 /// produced at least one identifying field; otherwise `date` is the file's
 /// mtime fallback and everything else is nil.

@@ -39,6 +39,14 @@ final class AppViewModel: ObservableObject {
     /// While camera/lens/exposure details are being read off a device for a
     /// template that needs them. Nil when idle.
     @Published var deviceMetadataProgress: MetadataProgress?
+    /// The folder offered as a source (remembered across launches, device-
+    /// local). Shown in its own row whether or not it's the current source.
+    @Published private(set) var sourceFolder: SourceFolder?
+    /// The folder is the current source. Mutually exclusive with a card or
+    /// device.
+    @Published var folderSelected = false
+    /// Photos/videos found so far while a folder is being scanned.
+    @Published var scanProgressCount: Int?
     @Published var photos: [PhotoFile] = []
     @Published var scanning: Bool = false
     @Published var scanError: String?
@@ -197,6 +205,9 @@ final class AppViewModel: ObservableObject {
     }
 
     private static let localStateKey = "formState.v1"
+    /// The source folder's bookmark. Device-local: a bookmark doesn't
+    /// resolve on another Mac.
+    static let sourceFolderKey = "sourceFolder.v1"
     private static let syncedOptionsKey = "options.v1"
     /// The app version (CFBundleShortVersionString) the support sheet was
     /// last shown for. Device-local (UserDefaults, not iCloud) so each Mac
@@ -292,7 +303,7 @@ final class AppViewModel: ObservableObject {
                 guard let self = self else { return }
                 self.devices = newList
                 if let pending = self.reselectOnReturn,
-                   self.selectedDeviceID == nil, self.selectedVolume == nil,
+                   self.selectedDeviceID == nil, self.selectedVolume == nil, !self.folderSelected,
                    Date().timeIntervalSince(pending.since) < 600,
                    let back = newList.first(where: { $0.id == pending.id }) {
                     self.reselectOnReturn = nil
@@ -399,6 +410,12 @@ final class AppViewModel: ObservableObject {
             rules = state.rules
             destination = state.destination
             activePresetID = state.activePresetID
+        }
+        // The remembered source folder, shown in its row (not selected: a
+        // launch shouldn't start scanning a possibly huge folder by itself).
+        if let data = UserDefaults.standard.data(forKey: Self.sourceFolderKey),
+           let ref = try? JSONDecoder().decode(FolderRef.self, from: data) {
+            sourceFolder = SourceFolder(ref: ref, url: URL(fileURLWithPath: ref.displayPath))
         }
         // Synced options come from the cloud KV store (UserDefaults mirror
         // in dev builds). Any value pulled here takes precedence over the
@@ -673,6 +690,8 @@ final class AppViewModel: ObservableObject {
         if selectedVolume?.id == v.id && scanning { return }
         reselectOnReturn = nil
         clearDeviceSelection()
+        folderSelected = false
+        scanProgressCount = nil
         selectedVolume = v
         photos = []
         selectedPaths = []
@@ -847,9 +866,116 @@ final class AppViewModel: ObservableObject {
     /// The selected device's catalog has loaded (it may still be empty).
     var hasDeviceCatalog: Bool { deviceCatalog != nil }
 
-    /// Name used for `{card.label}`: the card's volume name or the device's.
+    /// Name used for `{card.label}`: the card's volume name, the device's,
+    /// or the source folder's.
     var sourceLabel: String {
-        selectedVolume?.label ?? selectedDevice?.name ?? ""
+        selectedVolume?.label ?? selectedDevice?.name
+            ?? (folderSelected ? sourceFolder?.name : nil) ?? ""
+    }
+
+    // MARK: - Folder as source
+
+    /// Open panel for the source folder, then select and scan it.
+    func chooseSourceFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose"
+        panel.message = "Choose a folder to import photos and videos from — for example a copy of a memory card. Subfolders are included."
+        if let current = sourceFolder?.url {
+            panel.directoryURL = current.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        useSourceFolder(url)
+        selectFolder()
+    }
+
+    /// Make `url` the source folder (without selecting it) and remember it.
+    func useSourceFolder(_ url: URL) {
+        let ref = FolderRef(url: url)
+        if ref == nil {
+            // No lasting bookmark (macOS 26 volume-root bug): keep the Open
+            // panel's grant alive for this session instead.
+            _ = url.startAccessingSecurityScopedResource()
+        }
+        sourceFolder = SourceFolder(ref: ref, url: url)
+        if let ref, let data = try? JSONEncoder().encode(ref) {
+            UserDefaults.standard.set(data, forKey: Self.sourceFolderKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.sourceFolderKey)
+        }
+    }
+
+    /// Select the source folder and scan it (opening the Open panel if there
+    /// isn't one yet). A second click is a re-scan, as with cards.
+    func selectFolder() {
+        guard let folder = sourceFolder else {
+            chooseSourceFolder()
+            return
+        }
+        if folderSelected && scanning { return }
+        reselectOnReturn = nil
+        scanTask?.cancel()
+        clearDeviceSelection()
+        selectedVolume = nil
+        folderSelected = true
+        photos = []
+        selectedPaths = []
+        destinations = [:]
+        scanError = nil
+        needsCardAccess = false
+        scanning = false
+        scanProgressCount = nil
+
+        var access: FolderRef.Resolved? = nil
+        if let ref = folder.ref {
+            guard let resolved = ref.resolve() else {
+                scanError = "“\(folder.name)” isn’t available. Reconnect the drive it’s on, or choose the folder again."
+                return
+            }
+            if resolved.stale, let fresh = FolderRef(url: resolved.url),
+               let data = try? JSONEncoder().encode(fresh) {
+                UserDefaults.standard.set(data, forKey: Self.sourceFolderKey)
+                sourceFolder = SourceFolder(ref: fresh, url: resolved.url)
+            }
+            access = resolved
+        }
+        let root = access?.url ?? folder.url
+        let excluded = importTargetPaths()
+        let generation = UUID()
+        scanGeneration = generation
+        scanning = true
+        scanProgressCount = 0
+        scanTask = Task.detached(priority: .userInitiated) { [weak self, access] in
+            defer { access?.stop() }
+            let found = PhotoScanner.scan(at: root, excluding: excluded) { count in
+                Task { @MainActor in
+                    guard let self = self, self.scanGeneration == generation else { return }
+                    self.scanProgressCount = count
+                }
+            }
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                guard let self = self, self.scanGeneration == generation, self.folderSelected else { return }
+                self.photos = found
+                self.selectedPaths = Set(found.map { $0.id })
+                self.scanning = false
+                self.scanProgressCount = nil
+            }
+        }
+    }
+
+    /// The destination and backup folders — never scanned as part of a
+    /// source folder, so earlier imports into a folder inside the source
+    /// aren't offered again.
+    private func importTargetPaths() -> Set<String> {
+        var paths: Set<String> = []
+        if let d = destination?.displayPath, !d.isEmpty { paths.insert(d) }
+        for rule in rules {
+            if let b = rule.backupFolder?.displayPath, !b.isEmpty { paths.insert(b) }
+        }
+        return paths
     }
 
     func selectDevice(_ d: CameraDevice) {
@@ -859,6 +985,8 @@ final class AppViewModel: ObservableObject {
         scanTask?.cancel()
         clearDeviceSelection()
         selectedVolume = nil
+        folderSelected = false
+        scanProgressCount = nil
         selectedDeviceID = d.id
         photos = []
         selectedPaths = []
@@ -1286,7 +1414,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var canImport: Bool {
-        (selectedVolume != nil || deviceCatalog != nil) &&
+        (selectedVolume != nil || deviceCatalog != nil || (folderSelected && sourceFolder != nil)) &&
             destination != nil &&
             rulesValid &&
             !importing &&
@@ -1300,7 +1428,8 @@ final class AppViewModel: ObservableObject {
         // has loaded.
         let volume = selectedVolume
         let device = volume == nil ? deviceCatalog : nil
-        guard volume != nil || device != nil else { return }
+        let folder = volume == nil && device == nil && folderSelected ? sourceFolder : nil
+        guard volume != nil || device != nil || folder != nil else { return }
         let selected = selectedPhotos
         guard !selected.isEmpty else { return }
 
@@ -1371,9 +1500,10 @@ final class AppViewModel: ObservableObject {
         let cardLabel = sourceLabel
         let source: ImportSource = device?.importSource ?? FileImportSource()
 
-        // Hold the card's security scope (if sandboxed) for the whole import
-        // so reading source files off the card succeeds. nil in dev builds,
-        // and for devices, which need no file-system grant.
+        // Hold the card's (or source folder's) security scope for the whole
+        // import so reading the source files succeeds under the sandbox. nil
+        // in dev builds, for devices (no file-system grant needed), and for a
+        // session-only folder, whose Open-panel grant is already live.
         let cardAccess = volume.flatMap { cardAccessStore.resolve(forMountPath: $0.mountPoint.path) }
         guard cardAccess != nil || !Sandbox.isActive || volume == nil else {
             scopeTokens.forEach { $0.stop() }
@@ -1382,6 +1512,15 @@ final class AppViewModel: ObservableObject {
             scanError = "Card access expired — click the card again and grant access before importing."
             return
         }
+        let folderAccess = folder?.ref?.resolve()
+        guard folder?.ref == nil || folderAccess != nil else {
+            scopeTokens.forEach { $0.stop() }
+            destResolved.stop()
+            importing = false
+            scanError = "“\(folder?.name ?? "The folder")” isn’t available any more. Reconnect the drive it’s on, or choose the folder again."
+            return
+        }
+        let sourceAccess = cardAccess ?? folderAccess
 
         // Selected rows already have their details (import waits for that);
         // reading the rest of the roll now would compete with the copy for
@@ -1391,8 +1530,8 @@ final class AppViewModel: ObservableObject {
         // Capture the scope tokens in the closure so they stay alive for
         // the whole two-phase import; they auto-stop on deinit at the end.
         let heldTokens = [destResolved] + scopeTokens
-        Task.detached(priority: .userInitiated) { [weak self, heldTokens, cardAccess] in
-            defer { cardAccess?.stop() }
+        Task.detached(priority: .userInitiated) { [weak self, heldTokens, sourceAccess] in
+            defer { sourceAccess?.stop() }
             defer {
                 // Deinit the tokens on this thread once the task returns.
                 // Wrapping in a block keeps the array alive until here.

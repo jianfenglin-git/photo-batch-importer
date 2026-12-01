@@ -1,12 +1,15 @@
 # Photo Batch Importer
 
-Native macOS app for importing photos from SD/CF cards, iPhones, iPads and
-USB cameras with EXIF-driven naming rules. Pure SwiftUI + Foundation — no WebView, no bundled exiftool, no Node, 
+Native macOS app for importing photos from SD/CF cards, iPhones, iPads, USB
+cameras and folders with EXIF-driven naming rules. Pure SwiftUI + Foundation — no WebView, no bundled exiftool, no Node, 
 small and fast.
 
 ## Features
 
 - Auto-detect inserted/ejected removable volumes (`NSWorkspace` notifications).
+- Import from a folder on this Mac or a drive — e.g. 1:1 copies of cards made
+  on a trip — exactly like a card (subfolders included). The destination and
+  backup folders are never scanned, and nothing is deleted from the folder.
 - Import straight from a connected iPhone, iPad or USB camera (PTP), the way
   Image Capture does — via `ImageCaptureCore`, with the same naming rules,
   dated folders, collision handling, verify and backup as a card. Live Photos
@@ -190,7 +193,7 @@ Scripts/
   build_app.sh                      Build + bundle into .app (local dev)
   build_mas.sh                      Signed universal .app + .pkg for the App Store
   build_all.sh                      Both: App Store .pkg + local test app
-Tests/PhotoImporterTests/           swift test (73 tests + 2 opt-in hardware tests)
+Tests/PhotoImporterTests/           swift test (83 tests + 3 opt-in hardware tests)
 ```
 
 ## Persistent state
