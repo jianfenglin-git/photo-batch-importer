@@ -9,9 +9,10 @@
          NSOpenPanel first. Our "click card → auto-scan" UX doesn't do that
          grant dance, so sandboxed dev builds stay stuck on "Scanning…".
 
-         The MAS submission path lives at PhotoImporter.mas.entitlements:
-         turn sandbox back on + keep iCloud, and implement an explicit
-         "grant access to the card" NSOpenPanel flow for the MAS build.
+         The App Store build is sandboxed, keeps iCloud, and uses the
+         explicit "grant access to the card" Open-panel flow
+         (CardAccessStore); its signing setup isn't part of this
+         repository.
 
          For now, leave this file empty-ish so dev builds run with full
          filesystem access and Cloud-KV still works via the local

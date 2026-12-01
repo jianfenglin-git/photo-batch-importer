@@ -28,7 +28,9 @@ if [[ -z "${DEVELOPER_DIR:-}" && -d /Applications/Xcode.app/Contents/Developer ]
     export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 fi
 
-# Force a relink so the -sectcreate'd Info.plist is current (see build_mas.sh).
+# Force a relink so the -sectcreate'd Info.plist is current: SwiftPM doesn't
+# treat that plist as a link input, so a version bump alone would leave an
+# untouched target's binary embedding the old version.
 find .build -type f \( -name PhotoImporter -o -name PhotoImporterHelper \) \
     -path "*/$CONFIG/*" -delete 2>/dev/null || true
 
@@ -51,8 +53,9 @@ cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/Photo Batch Importer"
 chmod +x "$APP_DIR/Contents/MacOS/Photo Batch Importer"
 cp Resources/Info.plist "$APP_DIR/Contents/Info.plist"
 
-# Compile the app icon from the Icon Composer .icon bundle (see build_mas.sh
-# for the full rationale). actool renders the proper rounded-rect macOS icon
+# Compile the app icon from the Icon Composer .icon bundle — macOS doesn't
+# round icon corners at display time, so a flat image shows as a hard square
+# in the Dock. actool renders the proper rounded-rect macOS icon
 # into Assets.car; falls back to copying a prebuilt AppIcon.icns if actool
 # isn't available (CLT-only). The dyld "_kFig… missing" warnings are harmless.
 if [[ -d "Resources/PhotoImporter.icon" ]] && xcrun --find actool >/dev/null 2>&1; then

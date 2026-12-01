@@ -4,6 +4,15 @@ Native macOS app for importing photos from SD/CF cards, iPhones, iPads, USB
 cameras and folders with EXIF-driven naming rules. Pure SwiftUI + Foundation — no WebView, no bundled exiftool, no Node, 
 small and fast.
 
+## Download
+
+Photo Batch Importer is available on the
+[Mac App Store](https://apps.apple.com/us/app/photo-batch-importer/id6776498495).
+
+This repository is the app's source code. You're welcome to read it, build it
+and run it on your own Mac (see [Build](#build)); the App Store version is the
+only official release.
+
 ## Features
 
 - Auto-detect inserted/ejected removable volumes (`NSWorkspace` notifications).
@@ -63,7 +72,8 @@ Three things go to the user's private iCloud (via NSUbiquitousKeyValueStore):
 
 ## Build
 
-Requires macOS 14+ and the Xcode Command Line Tools:
+Requires macOS 14+ and Xcode (the macOS 27 Command Line Tools alone lack
+SwiftUI's macro plugin; the script uses Xcode's toolchain automatically):
 
 ```sh
 ./Scripts/build_app.sh            # produces build/Photo Batch Importer.app
@@ -88,68 +98,6 @@ right-click → Open, or:
 ```sh
 xattr -rd com.apple.quarantine "build/Photo Batch Importer.app"
 ```
-
-## Mac App Store build
-
-`Scripts/build_mas.sh` produces a sandboxed, signed `Photo Batch Importer.app`
-and a signed installer `Photo Batch Importer.pkg` for upload to App Store
-Connect.
-
-```sh
-./Scripts/build_mas.sh        # → build/Photo Batch Importer.pkg
-```
-
-One-time prerequisites in your login keychain / repo:
-
-- **Apple Distribution** identity — signs the `.app`.
-- **3rd Party Mac Developer Installer** identity — signs the `.pkg`.
-- **Apple WWDR G3** intermediate cert — completes the chain. Without it
-  `security find-identity -v -p codesigning` reports *0 valid identities*
-  even though the certs import fine. Install from
-  <https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer>.
-- A **Mac App Store** provisioning profile at
-  `certs/Photo_Importer.provisionprofile` (override with `PROFILE=…`).
-
-An *identity* is a certificate **plus its private key**. The `.cer` files in
-`certs/` are only the public halves — the keys were generated on the machine
-that made the CSR and live in that machine's keychain. `certs/` alone is
-therefore **not** a portable signing setup: after an OS reinstall or a move to
-a new Mac, either import a `.p12` (cert + key exported together) or revoke and
-regenerate from a fresh CSR. Note that the provisioning profile embeds the
-distribution certificate, so regenerating that cert also requires re-creating
-the profile.
-
-The script signs with the entitlements in `Resources/PhotoImporter.mas.entitlements`
-(App Sandbox + user-selected RW + app-scope bookmarks + iCloud KV).
-
-It builds **universal (arm64 + x86_64)** by default. With full Xcode, xcbuild
-does both slices in one pass; without it, each slice is cross-compiled via
-`swift build --triple <arch>-apple-macosx<LSMinimumSystemVersion>` and merged
-with `lipo` — the Command Line Tools SDK carries x86_64 stubs, so no Xcode is
-needed. Deriving the triple from `LSMinimumSystemVersion` keeps both slices'
-`minos` in agreement, which the App Store requires. Set `UNIVERSAL=0` for a
-native-only build.
-
-**Full Xcode is not required.** `actool` (Xcode-only) compiles the Icon Composer
-`Resources/PhotoImporter.icon` into `Assets.car`; when it's unavailable the
-script uses the pre-compiled copy in `Resources/CompiledIcon`, but only after
-verifying its `source.sha256` still matches the icon source — a stale cache is
-rejected rather than silently shipping the old artwork. After editing the icon,
-regenerate the cache on a machine with full Xcode:
-
-```sh
-./Scripts/build_mas.sh --refresh-icon-cache
-```
-
-**Note:** a MAS-distribution-signed build **cannot be launched locally** —
-`open` fails with "Launchd job spawn failed" because the distribution profile
-authorizes no devices. Test the sandboxed runtime via TestFlight after upload.
-
-Upload: install **Transporter** (free, Mac App Store), sign in, drag in
-`build/Photo Batch Importer.pkg`, **Deliver**. Each re-upload needs a unique,
-increasing `CFBundleVersion` in `Resources/Info.plist`.
-
-This app has been published to macOS App Store and you can install directly from there.
 
 ## Project layout
 
@@ -188,11 +136,8 @@ Resources/
   Info.plist                        Embedded in binary + copied to bundle
   AppIcon.icns
   PhotoImporter.icon                Icon Composer source (rounded macOS shape)
-  CompiledIcon/                     Pre-compiled Assets.car (no-Xcode builds)
 Scripts/
   build_app.sh                      Build + bundle into .app (local dev)
-  build_mas.sh                      Signed universal .app + .pkg for the App Store
-  build_all.sh                      Both: App Store .pkg + local test app
 Tests/PhotoImporterTests/           swift test (83 tests + 3 opt-in hardware tests)
 ```
 

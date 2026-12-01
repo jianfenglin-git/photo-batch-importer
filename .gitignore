@@ -26,3 +26,11 @@ private/
 .vscode/
 .idea/
 *.swp
+
+# App Store packaging and signing setup — kept on the author's machine only.
+# The app is published on the Mac App Store by its author; this repository is
+# its source, not a kit for republishing it.
+Scripts/build_mas.sh
+Scripts/build_all.sh
+Resources/*.mas.entitlements
+Resources/CompiledIcon/
