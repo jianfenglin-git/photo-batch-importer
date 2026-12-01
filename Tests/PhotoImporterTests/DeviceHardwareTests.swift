@@ -134,6 +134,26 @@ struct DeviceHardwareTests {
         try? FileManager.default.removeItem(at: dest)
     }
 
+    /// With a camera card mounted (anything under /Volumes with a DCIM
+    /// folder), it shows up once — as a card — never also as a device.
+    @Test func mountedCardIsNotListedAsDevice() async throws {
+        let cards = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? [])
+            .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("DCIM").path) }
+        guard !cards.isEmpty else {
+            print("no camera card mounted; skipping")
+            return
+        }
+        let watcher = CameraDeviceWatcher()
+        watcher.start()
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        let names = watcher.devices.map { $0.name }
+        print("cards: \(cards.map { $0.lastPathComponent }), devices: \(names)")
+        for card in cards {
+            #expect(!names.contains(card.lastPathComponent), "\(card.lastPathComponent) is listed as a device too")
+        }
+        #expect(!watcher.devices.contains { $0.symbolName == "sdcard" })
+    }
+
     /// The same flow the window drives: select the device, preview names,
     /// gate on camera details for a `{camera.model}` template, import.
     @Test(.timeLimit(.minutes(5)))

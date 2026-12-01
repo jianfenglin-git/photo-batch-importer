@@ -786,8 +786,19 @@ final class CameraDeviceWatcher: NSObject, ObservableObject {
 
     // MARK: Delegate plumbing (main thread)
 
+    /// Memory cards (and cameras in mass-storage mode) show up in
+    /// ImageCaptureCore as "cameras" too. They're already listed as volumes,
+    /// so they're skipped here. `mountPoint` is documented as set for these,
+    /// but is nil on macOS 27 — the card appeared twice, as its volume and as
+    /// "Connected by USB" — so the transport type decides.
+    nonisolated static func isMassStorage(transportType: String?, mountPoint: String?) -> Bool {
+        mountPoint != nil || transportType == ICDeviceTransport.transportTypeMassStorage.rawValue
+    }
+
     fileprivate func added(_ device: ICDevice) {
-        guard let camera = device as? ICCameraDevice, camera.mountPoint == nil else { return }
+        guard let camera = device as? ICCameraDevice,
+              !Self.isMassStorage(transportType: camera.transportType, mountPoint: camera.mountPoint)
+        else { return }
         let id = Self.id(of: camera)
         guard cameras[id] == nil else { return }
         cameras[id] = camera

@@ -198,6 +198,15 @@ struct DeviceCatalogTests {
         #expect(merged.fromExif)
     }
 
+    /// An SD card is reported by ImageCaptureCore as a mass-storage
+    /// "camera" with no mount point (macOS 27). It must not be listed as a
+    /// device: it's already listed as a card.
+    @Test func massStorageCardsAreNotDevices() {
+        #expect(CameraDeviceWatcher.isMassStorage(transportType: "ICTransportTypeMassStorage", mountPoint: nil))
+        #expect(CameraDeviceWatcher.isMassStorage(transportType: nil, mountPoint: "/Volumes/EOS_DIGITAL"))
+        #expect(!CameraDeviceWatcher.isMassStorage(transportType: "ICTransportTypeUSB", mountPoint: nil))
+    }
+
     @Test func onlyCameraTokensNeedFullMetadata() {
         let dateOnly = [TemplateRule(fileType: .all, template: "{date:YYYY}/{date:YYYY-MM-DD}/IMG_{seq:000000}.{file.ext}")]
         #expect(!AppViewModel.anyActiveRuleNeedsFullMetadata(dateOnly))
